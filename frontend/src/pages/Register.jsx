@@ -37,10 +37,16 @@ const Register = () => {
       await register(name.trim(), email.trim(), password);
       navigate('/dashboard', { replace: true });
     } catch (err) {
-      const msg =
-        err.response?.data?.message ||
-        'Registration failed. Please check your information.';
-      setError(msg);
+      if (!err.response) {
+        setError(
+          'Cannot connect to backend server. Make sure the backend is running on http://localhost:5000.'
+        );
+      } else {
+        const msg =
+          err.response?.data?.message ||
+          'Registration failed. Please check your information.';
+        setError(msg);
+      }
     } finally {
       setSubmitting(false);
     }

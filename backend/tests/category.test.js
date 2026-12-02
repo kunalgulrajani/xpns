@@ -53,6 +53,15 @@ describe('POST /api/categories', () => {
     expect(res.body.category.isDefault).toBe(false);
   });
 
+  it('should safely handle regex special characters in category name', async () => {
+    const res = await request(app)
+      .post('/api/categories')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Food (Dining) + Coffee', type: 'expense' });
+    expect(res.status).toBe(201);
+    expect(res.body.category.name).toBe('Food (Dining) + Coffee');
+  });
+
   it('should reject duplicate category name', async () => {
     await request(app)
       .post('/api/categories')
@@ -104,7 +113,7 @@ describe('DELETE /api/categories/:id', () => {
     expect(res.status).toBe(403);
   });
 
-  it('should not let user A delete user B custom category', async () => {
+  it('should not let user A delete user B custom category (404 not found)', async () => {
     const created = await request(app)
       .post('/api/categories')
       .set('Authorization', `Bearer ${token}`)
@@ -117,6 +126,13 @@ describe('DELETE /api/categories/:id', () => {
     const res = await request(app)
       .delete(`/api/categories/${created.body.category._id}`)
       .set('Authorization', `Bearer ${regB.body.token}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
+  });
+
+  it('should reject malformed category id', async () => {
+    const res = await request(app)
+      .delete('/api/categories/invalid-id')
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(400);
   });
 });

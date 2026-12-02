@@ -1,10 +1,19 @@
 const router = require('express').Router();
-const { body } = require('express-validator');
+const { body, param, query } = require('express-validator');
 const validate = require('../middleware/validate');
 const protect = require('../middleware/auth');
 const ctrl = require('../controllers/transactionController');
 
 router.use(protect);
+
+const idParamRule = [param('id').isMongoId().withMessage('Invalid transaction ID')];
+
+const listRules = [
+  query('type').optional().isIn(['income', 'expense']).withMessage('Type must be income or expense'),
+  query('category').optional().isMongoId().withMessage('Invalid category ID'),
+  query('startDate').optional().isISO8601().withMessage('startDate must be valid ISO 8601'),
+  query('endDate').optional().isISO8601().withMessage('endDate must be valid ISO 8601'),
+];
 
 const txnRules = [
   body('type').isIn(['income', 'expense']).withMessage('Type must be income or expense'),
@@ -15,10 +24,10 @@ const txnRules = [
   body('currency').optional().isIn(['INR', 'USD', 'EUR', 'GBP']).withMessage('Currency must be INR, USD, EUR, or GBP'),
 ];
 
-router.get('/', ctrl.list);
+router.get('/', listRules, validate, ctrl.list);
 router.post('/', txnRules, validate, ctrl.create);
-router.get('/:id', ctrl.getOne);
-router.put('/:id', txnRules, validate, ctrl.update);
-router.delete('/:id', ctrl.remove);
+router.get('/:id', idParamRule, validate, ctrl.getOne);
+router.put('/:id', idParamRule, txnRules, validate, ctrl.update);
+router.delete('/:id', idParamRule, validate, ctrl.remove);
 
 module.exports = router;

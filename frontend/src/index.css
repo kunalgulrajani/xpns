@@ -666,3 +666,10 @@ a:hover {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
 }
+
+.alert-warning {
+  background: var(--warning-light);
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  flex-wrap: wrap;
+}

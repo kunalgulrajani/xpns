@@ -1,7 +1,6 @@
 const request = require('supertest');
 const app = require('../src/app');
 const Category = require('../src/models/Category');
-const Transaction = require('../src/models/Transaction');
 
 const registerUser = async (email = 'dash@test.com') => {
   const reg = await request(app)
@@ -36,6 +35,7 @@ describe('GET /api/dashboard/summary', () => {
     expect(res.body.data.totalExpense).toBe(0);
     expect(res.body.data.balance).toBe(0);
     expect(res.body.data.categoryExpenses).toEqual([]);
+    expect(res.body.data.hasMixedCurrencies).toBe(false);
   });
 
   it('should correctly calculate income, expense, balance, and category breakdown', async () => {
@@ -189,5 +189,51 @@ describe('GET /api/dashboard/summary', () => {
       .get('/api/dashboard/summary')
       .set('Authorization', `Bearer ${userBToken}`);
     expect(resB.body.data.totalIncome).toBe(2000);
+  });
+
+  it('should report per-currency breakdown and filter by currency when mixed currencies exist', async () => {
+    const token = await registerUser('mixed@test.com');
+    const foodCat = await getCategory('Food', 'expense');
+    const salaryCat = await getCategory('Salary', 'income');
+
+    await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        type: 'income',
+        amount: 1000,
+        currency: 'USD',
+        category: salaryCat._id.toString(),
+        date: '2026-05-10T10:00:00.000Z',
+      });
+
+    await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        type: 'expense',
+        amount: 500,
+        currency: 'INR',
+        category: foodCat._id.toString(),
+        date: '2026-05-12T10:00:00.000Z',
+      });
+
+    const resAll = await request(app)
+      .get('/api/dashboard/summary?month=5&year=2026')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(resAll.status).toBe(200);
+    expect(resAll.body.data.hasMixedCurrencies).toBe(true);
+    expect(resAll.body.data.currencies).toEqual(expect.arrayContaining(['USD', 'INR']));
+    expect(resAll.body.data.currencyBreakdown.length).toBe(2);
+
+    const resUsd = await request(app)
+      .get('/api/dashboard/summary?month=5&year=2026&currency=USD')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(resUsd.status).toBe(200);
+    expect(resUsd.body.data.activeCurrency).toBe('USD');
+    expect(resUsd.body.data.totalIncome).toBe(1000);
+    expect(resUsd.body.data.totalExpense).toBe(0);
   });
 });

@@ -1,13 +1,18 @@
 const request = require('supertest');
 const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
 const app = require('../src/app');
+const { jwtSecret } = require('../src/config');
+const User = require('../src/models/User');
 const Category = require('../src/models/Category');
 
 const setup = async (email = 'txn@test.com') => {
-  const reg = await request(app)
-    .post('/api/auth/register')
-    .send({ name: 'Txn User', email, password: 'password123' });
-  const token = reg.body.token;
+  const user = await User.create({
+    name: 'Txn User',
+    email,
+    password: 'password123',
+  });
+  const token = jwt.sign({ id: user._id }, jwtSecret, { expiresIn: '1h' });
 
   const cat = await Category.findOneAndUpdate(
     { name: 'Food', type: 'expense', user: null },
@@ -62,6 +67,41 @@ describe('POST /api/transactions', () => {
       .send({ type: 'expense', amount: 10, category: 'not-an-id' });
     expect(res.status).toBe(400);
   });
+
+  it('should reject non-existent category id', async () => {
+    const { token } = await setup();
+    const missingId = new mongoose.Types.ObjectId().toString();
+    const res = await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ type: 'expense', amount: 10, category: missingId });
+    expect(res.status).toBe(400);
+  });
+
+  it('should reject another user custom category', async () => {
+    const userA = await setup('catowner@test.com');
+    const userB = await setup('catother@test.com');
+
+    const catRes = await request(app)
+      .post('/api/categories')
+      .set('Authorization', `Bearer ${userA.token}`)
+      .send({ name: 'Private Cat', type: 'expense' });
+
+    const res = await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${userB.token}`)
+      .send({ type: 'expense', amount: 25, category: catRes.body.category._id });
+    expect(res.status).toBe(400);
+  });
+
+  it('should reject category whose type does not match transaction type', async () => {
+    const { token, incomeCatId } = await setup();
+    const res = await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ type: 'expense', amount: 50, category: incomeCatId });
+    expect(res.status).toBe(400);
+  });
 });
 
 describe('GET /api/transactions', () => {
@@ -93,18 +133,26 @@ describe('GET /api/transactions', () => {
     expect(res.body.transactions[0].type).toBe('income');
   });
 
-  it('should filter by date range', async () => {
+  it('should filter by date range including transactions on endDate', async () => {
     const { token, categoryId } = await setup();
     await request(app).post('/api/transactions').set('Authorization', `Bearer ${token}`)
       .send({ type: 'expense', amount: 50, category: categoryId, date: '2025-01-15' });
     await request(app).post('/api/transactions').set('Authorization', `Bearer ${token}`)
-      .send({ type: 'expense', amount: 30, category: categoryId, date: '2025-03-20' });
+      .send({ type: 'expense', amount: 30, category: categoryId, date: '2025-03-31T15:30:00.000Z' });
 
     const res = await request(app)
       .get('/api/transactions?startDate=2025-03-01&endDate=2025-03-31')
       .set('Authorization', `Bearer ${token}`);
     expect(res.body.count).toBe(1);
     expect(res.body.transactions[0].amount).toBe(30);
+  });
+
+  it('should reject reversed date range', async () => {
+    const { token } = await setup();
+    const res = await request(app)
+      .get('/api/transactions?startDate=2025-04-01&endDate=2025-03-01')
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(400);
   });
 });
 
@@ -123,6 +171,21 @@ describe('PUT /api/transactions/:id', () => {
     expect(res.status).toBe(200);
     expect(res.body.transaction.amount).toBe(35);
     expect(res.body.transaction.note).toBe('Updated');
+  });
+
+  it('should reject update with invalid category', async () => {
+    const { token, categoryId } = await setup();
+    const created = await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ type: 'expense', amount: 20, category: categoryId });
+
+    const fakeCat = new mongoose.Types.ObjectId().toString();
+    const res = await request(app)
+      .put(`/api/transactions/${created.body.transaction._id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ type: 'expense', amount: 35, category: fakeCat });
+    expect(res.status).toBe(400);
   });
 });
 
@@ -153,10 +216,18 @@ describe('DELETE /api/transactions/:id', () => {
       .set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(404);
   });
+
+  it('should return 400 for malformed transaction id', async () => {
+    const { token } = await setup();
+    const res = await request(app)
+      .delete('/api/transactions/not-a-valid-id')
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(400);
+  });
 });
 
 describe('User isolation', () => {
-  it('user A cannot read user B transaction', async () => {
+  it('user A cannot read user B transaction (treated as 404 not found)', async () => {
     const userA = await setup('a@test.com');
     const userB = await setup('b@test.com');
 
@@ -168,10 +239,10 @@ describe('User isolation', () => {
     const res = await request(app)
       .get(`/api/transactions/${created.body.transaction._id}`)
       .set('Authorization', `Bearer ${userB.token}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
   });
 
-  it('user A cannot delete user B transaction', async () => {
+  it('user A cannot delete user B transaction (treated as 404 not found)', async () => {
     const userA = await setup('a2@test.com');
     const userB = await setup('b2@test.com');
 
@@ -183,10 +254,10 @@ describe('User isolation', () => {
     const res = await request(app)
       .delete(`/api/transactions/${created.body.transaction._id}`)
       .set('Authorization', `Bearer ${userB.token}`);
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
   });
 
-  it('user A cannot update user B transaction', async () => {
+  it('user A cannot update user B transaction (treated as 404 not found)', async () => {
     const userA = await setup('a3@test.com');
     const userB = await setup('b3@test.com');
 
@@ -199,7 +270,7 @@ describe('User isolation', () => {
       .put(`/api/transactions/${created.body.transaction._id}`)
       .set('Authorization', `Bearer ${userB.token}`)
       .send({ type: 'expense', amount: 999, category: userB.categoryId });
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
   });
 
   it('user B list should not include user A transactions', async () => {

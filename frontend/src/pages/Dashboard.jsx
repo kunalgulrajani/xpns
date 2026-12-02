@@ -14,15 +14,15 @@ import { getCategories } from '../api/categories';
 import { useCurrency } from '../context/CurrencyContext';
 
 const COLORS = [
-  '#4f46e5', 
-  '#10b981', 
-  '#f59e0b', 
-  '#ef4444', 
-  '#8b5cf6', 
-  '#06b6d4', 
-  '#ec4899', 
-  '#f97316', 
-  '#64748b', 
+  '#4f46e5',
+  '#10b981',
+  '#f59e0b',
+  '#ef4444',
+  '#8b5cf6',
+  '#06b6d4',
+  '#ec4899',
+  '#f97316',
+  '#64748b',
 ];
 
 const MONTH_NAMES = [
@@ -46,6 +46,7 @@ const Dashboard = () => {
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
+  const [currencyFilter, setCurrencyFilter] = useState('');
 
   const [summary, setSummary] = useState({
     totalIncome: 0,
@@ -53,6 +54,10 @@ const Dashboard = () => {
     balance: 0,
     categoryExpenses: [],
     recentTransactions: [],
+    hasMixedCurrencies: false,
+    currencies: [],
+    currencyBreakdown: [],
+    activeCurrency: null,
   });
 
   const [categories, setCategories] = useState([]);
@@ -90,7 +95,9 @@ const Dashboard = () => {
     try {
       setLoading(true);
       setError('');
-      const res = await getDashboardSummary({ month, year });
+      const params = { month, year };
+      if (currencyFilter) params.currency = currencyFilter;
+      const res = await getDashboardSummary(params);
       if (res.success && res.data) {
         setSummary(res.data);
       }
@@ -103,7 +110,7 @@ const Dashboard = () => {
 
   useEffect(() => {
     fetchSummary();
-  }, [month, year]);
+  }, [month, year, currencyFilter]);
 
   const {
     totalIncome,
@@ -111,7 +118,13 @@ const Dashboard = () => {
     balance,
     categoryExpenses,
     recentTransactions,
+    hasMixedCurrencies,
+    currencies = [],
+    currencyBreakdown = [],
+    activeCurrency,
   } = summary;
+
+  const displayCurrency = activeCurrency || (currencies.length === 1 ? currencies[0] : undefined);
 
   const handleOpenAddModal = () => {
     const firstCat = categories.find((c) => c.type === 'expense')?._id || '';
@@ -119,7 +132,7 @@ const Dashboard = () => {
       type: 'expense',
       amount: '',
       category: firstCat,
-      currency: currency || 'INR',
+      currency: currencyFilter || currency || 'INR',
       date: new Date().toISOString().split('T')[0],
       note: '',
     });
@@ -193,7 +206,7 @@ const Dashboard = () => {
             {data.categoryName}
           </p>
           <p style={{ margin: '0.2rem 0', color: '#4f46e5', fontWeight: 600 }}>
-            {formatAmount(data.amount)} ({data.percentage}%)
+            {formatAmount(data.amount, displayCurrency)} ({data.percentage}%)
           </p>
           <p style={{ fontSize: '0.75rem', color: '#64748b', margin: 0 }}>
             {data.count} {data.count === 1 ? 'transaction' : 'transactions'}
@@ -206,7 +219,6 @@ const Dashboard = () => {
 
   return (
     <div>
-      {}
       <div className="page-header">
         <div>
           <h2>Dashboard</h2>
@@ -216,7 +228,6 @@ const Dashboard = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          {}
           <button
             onClick={handleOpenAddModal}
             className="btn btn-primary btn-sm"
@@ -225,7 +236,6 @@ const Dashboard = () => {
             + Add Transaction
           </button>
 
-          {}
           <div className="period-selector">
             <label htmlFor="select-month" style={{ fontSize: '0.85rem', fontWeight: 600 }}>
               Period:
@@ -272,39 +282,72 @@ const Dashboard = () => {
         </div>
       )}
 
+      {!loading && hasMixedCurrencies && (
+        <div className="alert alert-warning" role="status" style={{ justifyContent: 'space-between' }}>
+          <div>
+            <strong>Mixed currencies in period ({currencies.join(', ')}):</strong>{' '}
+            {currencyFilter
+              ? `Showing figures for ${currencyFilter} only.`
+              : 'Totals combine raw amounts without FX conversion. Select a currency to isolate:'}
+            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.4rem', fontSize: '0.82rem' }}>
+              {currencyBreakdown.map((cb) => (
+                <span key={cb.currency}>
+                  <strong>{cb.currency}:</strong> +{formatAmount(cb.totalIncome, cb.currency)} / -{formatAmount(cb.totalExpense, cb.currency)}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${currencyFilter === '' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setCurrencyFilter('')}
+            >
+              All
+            </button>
+            {currencies.map((code) => (
+              <button
+                key={code}
+                type="button"
+                className={`btn btn-sm ${currencyFilter === code ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setCurrencyFilter(code)}
+              >
+                {code}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="spinner-container" style={{ minHeight: '300px' }}>
           <div className="spinner"></div>
         </div>
       ) : (
         <>
-          {}
           <div className="kpi-grid">
-            {}
             <div className="kpi-card kpi-income">
               <div className="kpi-header">
                 <span className="kpi-title">Total Income</span>
                 <span className="kpi-icon">📈</span>
               </div>
               <div className="kpi-value" style={{ color: 'var(--success)' }}>
-                +{formatAmount(totalIncome)}
+                +{formatAmount(totalIncome, displayCurrency)}
               </div>
               <div className="kpi-subtext">Received in {MONTH_NAMES[month - 1]}</div>
             </div>
 
-            {}
             <div className="kpi-card kpi-expense">
               <div className="kpi-header">
                 <span className="kpi-title">Total Expenses</span>
                 <span className="kpi-icon">📉</span>
               </div>
               <div className="kpi-value" style={{ color: 'var(--danger)' }}>
-                -{formatAmount(totalExpense)}
+                -{formatAmount(totalExpense, displayCurrency)}
               </div>
               <div className="kpi-subtext">Spent in {MONTH_NAMES[month - 1]}</div>
             </div>
 
-            {}
             <div
               className={`kpi-card kpi-balance ${
                 balance >= 0 ? 'positive' : 'negative'
@@ -320,7 +363,9 @@ const Dashboard = () => {
                   color: balance >= 0 ? 'var(--primary)' : 'var(--danger)',
                 }}
               >
-                {balance >= 0 ? formatAmount(balance) : `-${formatAmount(Math.abs(balance))}`}
+                {balance >= 0
+                  ? formatAmount(balance, displayCurrency)
+                  : `-${formatAmount(Math.abs(balance), displayCurrency)}`}
               </div>
               <div className="kpi-subtext">
                 {balance >= 0
@@ -330,9 +375,7 @@ const Dashboard = () => {
             </div>
           </div>
 
-          {}
           <div className="dashboard-grid">
-            {}
             <div className="card">
               <h3 style={{ fontSize: '1.15rem', marginBottom: '1rem' }}>
                 Expense Distribution
@@ -373,7 +416,6 @@ const Dashboard = () => {
               )}
             </div>
 
-            {}
             <div className="card">
               <h3 style={{ fontSize: '1.15rem', marginBottom: '1rem' }}>
                 Top Expense Categories
@@ -403,7 +445,7 @@ const Dashboard = () => {
                             {cat.categoryName}
                           </span>
                           <span style={{ fontWeight: 700 }}>
-                            {formatAmount(cat.amount)}{' '}
+                            {formatAmount(cat.amount, displayCurrency)}{' '}
                             <span style={{ color: 'var(--text-muted)', fontWeight: 500, fontSize: '0.8rem' }}>
                               ({cat.percentage}%)
                             </span>
@@ -426,7 +468,6 @@ const Dashboard = () => {
             </div>
           </div>
 
-          {}
           <div className="card">
             <div className="page-header" style={{ marginBottom: '1rem' }}>
               <h3 style={{ fontSize: '1.15rem' }}>Recent Transactions</h3>
@@ -497,7 +538,6 @@ const Dashboard = () => {
         </>
       )}
 
-      {}
       {isModalOpen && (
         <div className="modal-backdrop" onClick={handleCloseModal}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -520,7 +560,6 @@ const Dashboard = () => {
                   </div>
                 )}
 
-                {}
                 <div className="form-group">
                   <label className="form-label">Transaction Type</label>
                   <div style={{ display: 'flex', gap: '0.75rem' }}>
@@ -545,7 +584,6 @@ const Dashboard = () => {
                   </div>
                 </div>
 
-                {}
                 <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
                   <div className="form-group">
                     <label className="form-label" htmlFor="dash-txn-amount">
@@ -586,7 +624,6 @@ const Dashboard = () => {
                   </div>
                 </div>
 
-                {}
                 <div className="form-group">
                   <label className="form-label" htmlFor="dash-txn-category">
                     Category
@@ -612,7 +649,6 @@ const Dashboard = () => {
                   </select>
                 </div>
 
-                {}
                 <div className="form-group">
                   <label className="form-label" htmlFor="dash-txn-date">
                     Date
@@ -629,7 +665,6 @@ const Dashboard = () => {
                   />
                 </div>
 
-                {}
                 <div className="form-group">
                   <label className="form-label" htmlFor="dash-txn-note">
                     Note (optional)

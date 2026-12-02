@@ -9,7 +9,7 @@ import { getCategories } from '../api/categories';
 import { useCurrency } from '../context/CurrencyContext';
 
 const Transactions = () => {
-  const { currency, symbol, formatAmount } = useCurrency();
+  const { currency, formatAmount } = useCurrency();
   const [transactions, setTransactions] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -49,6 +49,13 @@ const Transactions = () => {
   }, []);
 
   const fetchTxns = async () => {
+    if (startDate && endDate && startDate > endDate) {
+      setError('From Date must be on or before To Date.');
+      setTransactions([]);
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
       setError('');
@@ -90,10 +97,13 @@ const Transactions = () => {
 
   const handleOpenEditModal = (txn) => {
     setEditingId(txn._id);
+    const existingCatId =
+      txn.category?._id || (typeof txn.category === 'string' ? txn.category : '');
+    const fallbackCatId = categories.find((c) => c.type === txn.type)?._id || '';
     setFormData({
       type: txn.type,
       amount: txn.amount,
-      category: txn.category?._id || txn.category || '',
+      category: existingCatId || fallbackCatId,
       currency: txn.currency || currency || 'INR',
       date: txn.date ? new Date(txn.date).toISOString().split('T')[0] : '',
       note: txn.note || '',
@@ -213,7 +223,6 @@ const Transactions = () => {
         </div>
       )}
 
-      {}
       <div className="filter-bar">
         <div className="filter-item">
           <label htmlFor="filter-type">Type</label>
@@ -281,7 +290,6 @@ const Transactions = () => {
         )}
       </div>
 
-      {}
       <div className="card">
         {loading ? (
           <div className="spinner-container" style={{ minHeight: '200px' }}>
@@ -371,7 +379,6 @@ const Transactions = () => {
         )}
       </div>
 
-      {}
       {isModalOpen && (
         <div className="modal-backdrop" onClick={handleCloseModal}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -394,7 +401,6 @@ const Transactions = () => {
                   </div>
                 )}
 
-                {}
                 <div className="form-group">
                   <label className="form-label">Transaction Type</label>
                   <div style={{ display: 'flex', gap: '0.75rem' }}>
@@ -419,7 +425,6 @@ const Transactions = () => {
                   </div>
                 </div>
 
-                {}
                 <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
                   <div className="form-group">
                     <label className="form-label" htmlFor="txn-amount">
@@ -460,7 +465,6 @@ const Transactions = () => {
                   </div>
                 </div>
 
-                {}
                 <div className="form-group">
                   <label className="form-label" htmlFor="txn-category">
                     Category
@@ -486,7 +490,6 @@ const Transactions = () => {
                   </select>
                 </div>
 
-                {}
                 <div className="form-group">
                   <label className="form-label" htmlFor="txn-date">
                     Date
@@ -503,7 +506,6 @@ const Transactions = () => {
                   />
                 </div>
 
-                {}
                 <div className="form-group">
                   <label className="form-label" htmlFor="txn-note">
                     Note (optional)

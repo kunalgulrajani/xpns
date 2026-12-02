@@ -1,6 +1,8 @@
 const Category = require('../models/Category');
 const ApiError = require('../utils/ApiError');
 
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // GET /api/categories
 exports.list = async (req, res, next) => {
   try {
@@ -20,7 +22,7 @@ exports.create = async (req, res, next) => {
     const { name, type } = req.body;
 
     const duplicate = await Category.findOne({
-      name: { $regex: new RegExp(`^${name}$`, 'i') },
+      name: { $regex: new RegExp(`^${escapeRegex(name)}$`, 'i') },
       type,
       $or: [{ user: req.user._id }, { isDefault: true }],
     });
@@ -46,7 +48,7 @@ exports.remove = async (req, res, next) => {
     if (!category) throw new ApiError(404, 'Category not found');
     if (category.isDefault) throw new ApiError(403, 'Cannot delete default categories');
     if (String(category.user) !== String(req.user._id)) {
-      throw new ApiError(403, 'Not authorized');
+      throw new ApiError(404, 'Category not found');
     }
 
     await category.deleteOne();

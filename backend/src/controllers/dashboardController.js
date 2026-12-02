@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Transaction = require('../models/Transaction');
+const ApiError = require('../utils/ApiError');
 
 // GET /api/dashboard/summary
 exports.getSummary = async (req, res, next) => {
@@ -12,6 +13,9 @@ exports.getSummary = async (req, res, next) => {
     if (req.query.startDate && req.query.endDate) {
       startDate = new Date(req.query.startDate);
       endDate = new Date(req.query.endDate);
+      if (startDate > endDate) {
+        throw new ApiError(400, 'startDate must be before or equal to endDate');
+      }
     } else {
       const now = new Date();
       const year = req.query.year ? parseInt(req.query.year, 10) : now.getFullYear();
@@ -21,13 +25,48 @@ exports.getSummary = async (req, res, next) => {
       endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
     }
 
-    const totals = await Transaction.aggregate([
+    const baseMatch = {
+      user: userId,
+      date: { $gte: startDate, $lte: endDate },
+    };
+
+    // Per-currency totals across the selected period (always computed so mixed currencies are surfaced)
+    const currencyAgg = await Transaction.aggregate([
+      { $match: baseMatch },
       {
-        $match: {
-          user: userId,
-          date: { $gte: startDate, $lte: endDate },
+        $group: {
+          _id: {
+            currency: { $ifNull: ['$currency', 'INR'] },
+            type: '$type',
+          },
+          total: { $sum: '$amount' },
         },
       },
+    ]);
+
+    const currencyMap = {};
+    currencyAgg.forEach((item) => {
+      const curr = item._id.currency;
+      if (!currencyMap[curr]) {
+        currencyMap[curr] = { currency: curr, totalIncome: 0, totalExpense: 0, balance: 0 };
+      }
+      if (item._id.type === 'income') currencyMap[curr].totalIncome = item.total;
+      if (item._id.type === 'expense') currencyMap[curr].totalExpense = item.total;
+    });
+
+    const currencyBreakdown = Object.values(currencyMap).map((entry) => ({
+      ...entry,
+      balance: entry.totalIncome - entry.totalExpense,
+    }));
+    const currencies = currencyBreakdown.map((c) => c.currency);
+    const hasMixedCurrencies = currencies.length > 1;
+
+    const activeMatch = req.query.currency
+      ? { ...baseMatch, currency: req.query.currency }
+      : baseMatch;
+
+    const totals = await Transaction.aggregate([
+      { $match: activeMatch },
       {
         $group: {
           _id: '$type',
@@ -49,9 +88,8 @@ exports.getSummary = async (req, res, next) => {
     const categoryBreakdown = await Transaction.aggregate([
       {
         $match: {
-          user: userId,
+          ...activeMatch,
           type: 'expense',
-          date: { $gte: startDate, $lte: endDate },
         },
       },
       {
@@ -97,7 +135,11 @@ exports.getSummary = async (req, res, next) => {
           : 0,
     }));
 
-    const recentTransactions = await Transaction.find({ user: userId })
+    const recentFilter = req.query.currency
+      ? { user: userId, currency: req.query.currency }
+      : { user: userId };
+
+    const recentTransactions = await Transaction.find(recentFilter)
       .populate('category', 'name type')
       .sort({ date: -1 })
       .limit(5);
@@ -109,6 +151,10 @@ exports.getSummary = async (req, res, next) => {
           startDate,
           endDate,
         },
+        activeCurrency: req.query.currency || null,
+        hasMixedCurrencies,
+        currencies,
+        currencyBreakdown,
         totalIncome,
         totalExpense,
         balance,
