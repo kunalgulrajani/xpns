@@ -286,3 +286,86 @@ describe('User isolation', () => {
     expect(res.body.count).toBe(0);
   });
 });
+
+
+describe('Pagination and CSV Export', () => {
+  it('paginates transactions with page and limit query parameters', async () => {
+    const { token, categoryId } = await setup('page@test.com');
+
+    for (let i = 1; i <= 7; i++) {
+      await request(app)
+        .post('/api/transactions')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          type: 'expense',
+          amount: i * 10,
+          category: categoryId,
+          date: `2026-04-0${i}T10:00:00.000Z`,
+          note: `Entry ${i}`,
+        });
+    }
+
+    const page1 = await request(app)
+      .get('/api/transactions?page=1&limit=3')
+      .set('Authorization', `Bearer ${token}`);
+    expect(page1.status).toBe(200);
+    expect(page1.body.count).toBe(3);
+    expect(page1.body.pagination).toEqual({
+      total: 7,
+      page: 1,
+      limit: 3,
+      totalPages: 3,
+    });
+
+    const page3 = await request(app)
+      .get('/api/transactions?page=3&limit=3')
+      .set('Authorization', `Bearer ${token}`);
+    expect(page3.status).toBe(200);
+    expect(page3.body.count).toBe(1);
+    expect(page3.body.transactions[0].note).toBe('Entry 1');
+  });
+
+  it('rejects invalid page or limit parameters', async () => {
+    const { token } = await setup('badpage@test.com');
+    const res = await request(app)
+      .get('/api/transactions?page=0&limit=500')
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(400);
+  });
+
+  it('exports filtered transactions as CSV with safe escaping', async () => {
+    const { token, categoryId, incomeCatId } = await setup('csv@test.com');
+
+    await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        type: 'expense',
+        amount: 42.5,
+        category: categoryId,
+        date: '2026-05-10T10:00:00.000Z',
+        note: 'Lunch, "Team" =SUM(A1)',
+      });
+    await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        type: 'income',
+        amount: 1000,
+        category: incomeCatId,
+        date: '2026-05-11T10:00:00.000Z',
+        note: '=CMD()',
+      });
+
+    const res = await request(app)
+      .get('/api/transactions/export?type=expense')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/csv/);
+    expect(res.headers['content-disposition']).toContain('xpns-transactions.csv');
+    expect(res.text).toContain('Date,Type,Category,Amount,Currency,Note');
+    expect(res.text).toContain('2026-05-10,expense,Food,42.50,INR,"Lunch, ""Team"" =SUM(A1)"');
+    expect(res.text).not.toContain('1000.00');
+  });
+});

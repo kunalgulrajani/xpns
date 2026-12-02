@@ -13,6 +13,8 @@ const listRules = [
   query('category').optional().isMongoId().withMessage('Invalid category ID'),
   query('startDate').optional().isISO8601().withMessage('startDate must be valid ISO 8601'),
   query('endDate').optional().isISO8601().withMessage('endDate must be valid ISO 8601'),
+  query('page').optional().isInt({ min: 1 }).withMessage('Page must be a positive integer'),
+  query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('Limit must be between 1 and 100'),
 ];
 
 const txnRules = [
@@ -25,6 +27,7 @@ const txnRules = [
 ];
 
 router.get('/', listRules, validate, ctrl.list);
+router.get('/export', listRules, validate, ctrl.exportCsv);
 router.post('/', txnRules, validate, ctrl.create);
 router.get('/:id', idParamRule, validate, ctrl.getOne);
 router.put('/:id', idParamRule, txnRules, validate, ctrl.update);

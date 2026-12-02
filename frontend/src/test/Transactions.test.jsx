@@ -44,6 +44,7 @@ describe('Transactions Page Component', () => {
     vi.spyOn(txnApi, 'getTransactions').mockResolvedValue({
       success: true,
       transactions: mockTransactions,
+      pagination: { total: 1, page: 1, limit: 10, totalPages: 1 },
     });
   });
 
@@ -112,5 +113,47 @@ describe('Transactions Page Component', () => {
         })
       );
     });
+  });
+
+  it('paginates when Next button is clicked', async () => {
+    const getSpy = vi.spyOn(txnApi, 'getTransactions').mockResolvedValue({
+      success: true,
+      transactions: mockTransactions,
+      pagination: { total: 15, page: 1, limit: 10, totalPages: 2 },
+    });
+
+    renderTransactions();
+
+    await screen.findByText(/showing 1–10 of 15/i);
+    expect(screen.getByText(/page 1 of 2/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /next/i }));
+
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith(expect.objectContaining({ page: 2, limit: 10 }));
+    });
+  });
+
+  it('triggers CSV export when Export CSV button is clicked', async () => {
+    const exportSpy = vi
+      .spyOn(txnApi, 'exportTransactionsCsv')
+      .mockResolvedValue(new Blob(['Date,Type\n2026-10-15,expense'], { type: 'text/csv' }));
+
+    window.URL.createObjectURL = vi.fn(() => 'blob:mock-url');
+    window.URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    renderTransactions();
+    await screen.findByText('Food & Dining');
+
+    const exportBtn = screen.getByRole('button', { name: /export csv/i });
+    fireEvent.click(exportBtn);
+
+    await waitFor(() => {
+      expect(exportSpy).toHaveBeenCalled();
+    });
+    clickSpy.mockRestore();
   });
 });

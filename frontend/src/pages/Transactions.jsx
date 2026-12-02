@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   getTransactions,
+  exportTransactionsCsv,
   createTransaction,
   updateTransaction,
   deleteTransaction,
@@ -13,6 +14,7 @@ const Transactions = () => {
   const [transactions, setTransactions] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -20,6 +22,14 @@ const Transactions = () => {
   const [filterCategory, setFilterCategory] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
+  const [pagination, setPagination] = useState({
+    total: 0,
+    page: 1,
+    limit: 10,
+    totalPages: 1,
+  });
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -52,6 +62,7 @@ const Transactions = () => {
     if (startDate && endDate && startDate > endDate) {
       setError('From Date must be on or before To Date.');
       setTransactions([]);
+      setPagination({ total: 0, page: 1, limit, totalPages: 1 });
       setLoading(false);
       return;
     }
@@ -59,7 +70,7 @@ const Transactions = () => {
     try {
       setLoading(true);
       setError('');
-      const filters = {};
+      const filters = { page, limit };
       if (filterType) filters.type = filterType;
       if (filterCategory) filters.category = filterCategory;
       if (startDate) filters.startDate = startDate;
@@ -67,7 +78,16 @@ const Transactions = () => {
 
       const res = await getTransactions(filters);
       if (res.success) {
-        setTransactions(res.transactions || []);
+        const list = res.transactions || [];
+        setTransactions(list);
+        const total = res.pagination?.total ?? list.length;
+        const totalPages = res.pagination?.totalPages ?? 1;
+        setPagination({
+          total,
+          page: res.pagination?.page ?? page,
+          limit: res.pagination?.limit ?? limit,
+          totalPages,
+        });
       }
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to fetch transactions.');
@@ -78,7 +98,12 @@ const Transactions = () => {
 
   useEffect(() => {
     fetchTxns();
-  }, [filterType, filterCategory, startDate, endDate]);
+  }, [filterType, filterCategory, startDate, endDate, page, limit]);
+
+  const handleFilterChange = (setter) => (e) => {
+    setter(e.target.value);
+    setPage(1);
+  };
 
   const handleOpenAddModal = () => {
     setEditingId(null);
@@ -150,15 +175,21 @@ const Transactions = () => {
           amount: numAmount,
         });
         setSuccess('Transaction updated successfully.');
+        handleCloseModal();
+        fetchTxns();
       } else {
         await createTransaction({
           ...formData,
           amount: numAmount,
         });
         setSuccess('Transaction added successfully.');
+        handleCloseModal();
+        if (page !== 1) {
+          setPage(1);
+        } else {
+          fetchTxns();
+        }
       }
-      handleCloseModal();
-      fetchTxns();
     } catch (err) {
       setFormError(err.response?.data?.message || 'Failed to save transaction.');
     } finally {
@@ -175,10 +206,41 @@ const Transactions = () => {
       setError('');
       setSuccess('');
       await deleteTransaction(id);
-      setTransactions((prev) => prev.filter((t) => t._id !== id));
       setSuccess('Transaction deleted.');
+      if (transactions.length === 1 && page > 1) {
+        setPage((p) => p - 1);
+      } else {
+        setTransactions((prev) => prev.filter((t) => t._id !== id));
+        fetchTxns();
+      }
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to delete transaction.');
+    }
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      setExporting(true);
+      setError('');
+      const blobData = await exportTransactionsCsv({
+        type: filterType,
+        category: filterCategory,
+        startDate,
+        endDate,
+      });
+      const blob = new Blob([blobData], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', 'xpns-transactions.csv');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to export CSV.');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -187,11 +249,15 @@ const Transactions = () => {
     setFilterCategory('');
     setStartDate('');
     setEndDate('');
+    setPage(1);
   };
 
   const availableCategoriesForForm = categories.filter(
     (c) => c.type === formData.type
   );
+
+  const rangeStart = pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1;
+  const rangeEnd = Math.min(pagination.page * pagination.limit, pagination.total);
 
   return (
     <div>
@@ -202,13 +268,24 @@ const Transactions = () => {
             Track, filter, and manage your income and expenses.
           </p>
         </div>
-        <button
-          onClick={handleOpenAddModal}
-          className="btn btn-primary"
-          id="add-transaction-btn"
-        >
-          + Add Transaction
-        </button>
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="btn btn-secondary"
+            id="export-csv-btn"
+            disabled={loading || exporting || pagination.total === 0}
+          >
+            {exporting ? 'Exporting...' : 'Export CSV'}
+          </button>
+          <button
+            onClick={handleOpenAddModal}
+            className="btn btn-primary"
+            id="add-transaction-btn"
+          >
+            + Add Transaction
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -230,7 +307,7 @@ const Transactions = () => {
             id="filter-type"
             className="form-select"
             value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
+            onChange={handleFilterChange(setFilterType)}
           >
             <option value="">All Types</option>
             <option value="expense">Expense</option>
@@ -244,7 +321,7 @@ const Transactions = () => {
             id="filter-category"
             className="form-select"
             value={filterCategory}
-            onChange={(e) => setFilterCategory(e.target.value)}
+            onChange={handleFilterChange(setFilterCategory)}
           >
             <option value="">All Categories</option>
             {categories.map((c) => (
@@ -262,7 +339,7 @@ const Transactions = () => {
             type="date"
             className="form-input"
             value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
+            onChange={handleFilterChange(setStartDate)}
           />
         </div>
 
@@ -273,7 +350,7 @@ const Transactions = () => {
             type="date"
             className="form-input"
             value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
+            onChange={handleFilterChange(setEndDate)}
           />
         </div>
 
@@ -305,77 +382,123 @@ const Transactions = () => {
             </p>
           </div>
         ) : (
-          <div className="table-wrapper">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Category</th>
-                  <th>Type</th>
-                  <th>Note</th>
-                  <th style={{ textAlign: 'right' }}>Amount</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {transactions.map((txn) => {
-                  const isIncome = txn.type === 'income';
-                  const formattedDate = txn.date
-                    ? new Date(txn.date).toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric',
-                      })
-                    : 'N/A';
+          <>
+            <div className="table-wrapper">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Category</th>
+                    <th>Type</th>
+                    <th>Note</th>
+                    <th style={{ textAlign: 'right' }}>Amount</th>
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transactions.map((txn) => {
+                    const isIncome = txn.type === 'income';
+                    const formattedDate = txn.date
+                      ? new Date(txn.date).toLocaleDateString('en-US', {
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric',
+                        })
+                      : 'N/A';
 
-                  return (
-                    <tr key={txn._id}>
-                      <td style={{ whiteSpace: 'nowrap' }}>{formattedDate}</td>
-                      <td style={{ fontWeight: 600 }}>
-                        {txn.category?.name || 'Uncategorized'}
-                      </td>
-                      <td>
-                        <span className={`badge badge-${txn.type}`}>{txn.type}</span>
-                      </td>
-                      <td style={{ color: 'var(--text-muted)', maxWidth: '250px' }}>
-                        {txn.note || '—'}
-                      </td>
-                      <td
-                        style={{
-                          textAlign: 'right',
-                          fontWeight: 700,
-                          color: isIncome ? 'var(--success)' : 'var(--danger)',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {isIncome
-                          ? `+${formatAmount(txn.amount, txn.currency)}`
-                          : `-${formatAmount(txn.amount, txn.currency)}`}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div className="action-btns">
-                          <button
-                            onClick={() => handleOpenEditModal(txn)}
-                            className="btn btn-secondary btn-sm btn-icon"
-                            title="Edit transaction"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            onClick={() => handleDelete(txn._id)}
-                            className="btn btn-danger btn-sm btn-icon"
-                            title="Delete transaction"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                    return (
+                      <tr key={txn._id}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{formattedDate}</td>
+                        <td style={{ fontWeight: 600 }}>
+                          {txn.category?.name || 'Uncategorized'}
+                        </td>
+                        <td>
+                          <span className={`badge badge-${txn.type}`}>{txn.type}</span>
+                        </td>
+                        <td style={{ color: 'var(--text-muted)', maxWidth: '250px' }}>
+                          {txn.note || '—'}
+                        </td>
+                        <td
+                          style={{
+                            textAlign: 'right',
+                            fontWeight: 700,
+                            color: isIncome ? 'var(--success)' : 'var(--danger)',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {isIncome
+                            ? `+${formatAmount(txn.amount, txn.currency)}`
+                            : `-${formatAmount(txn.amount, txn.currency)}`}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="action-btns">
+                            <button
+                              onClick={() => handleOpenEditModal(txn)}
+                              className="btn btn-secondary btn-sm btn-icon"
+                              title="Edit transaction"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              onClick={() => handleDelete(txn._id)}
+                              className="btn btn-danger btn-sm btn-icon"
+                              title="Delete transaction"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="pagination-bar" aria-label="Transaction pagination">
+              <span>
+                Showing {rangeStart}–{rangeEnd} of {pagination.total}
+              </span>
+              <div className="pagination-controls">
+                <label htmlFor="page-size-select" style={{ fontSize: '0.82rem' }}>
+                  Per page:
+                </label>
+                <select
+                  id="page-size-select"
+                  className="form-select"
+                  style={{ width: 'auto', padding: '0.25rem 0.5rem' }}
+                  value={limit}
+                  onChange={(e) => {
+                    setLimit(parseInt(e.target.value, 10));
+                    setPage(1);
+                  }}
+                >
+                  <option value={10}>10</option>
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={pagination.page <= 1}
+                >
+                  Previous
+                </button>
+                <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>
+                  Page {pagination.page} of {pagination.totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                  disabled={pagination.page >= pagination.totalPages}
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
 

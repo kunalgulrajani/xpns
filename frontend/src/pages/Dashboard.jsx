@@ -11,6 +11,7 @@ import {
 import { getDashboardSummary } from '../api/dashboard';
 import { createTransaction } from '../api/transactions';
 import { getCategories } from '../api/categories';
+import { upsertBudget, deleteBudget } from '../api/budgets';
 import { useCurrency } from '../context/CurrencyContext';
 
 const COLORS = [
@@ -58,6 +59,7 @@ const Dashboard = () => {
     currencies: [],
     currencyBreakdown: [],
     activeCurrency: null,
+    budgetStatus: null,
   });
 
   const [categories, setCategories] = useState([]);
@@ -76,6 +78,15 @@ const Dashboard = () => {
   });
   const [formSubmitting, setFormSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+
+  const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
+  const [budgetForm, setBudgetForm] = useState({
+    limit: '',
+    currency: 'INR',
+    alertThreshold: '80',
+  });
+  const [budgetSubmitting, setBudgetSubmitting] = useState(false);
+  const [budgetError, setBudgetError] = useState('');
 
   useEffect(() => {
     const fetchCats = async () => {
@@ -122,9 +133,11 @@ const Dashboard = () => {
     currencies = [],
     currencyBreakdown = [],
     activeCurrency,
+    budgetStatus,
   } = summary;
 
-  const displayCurrency = activeCurrency || (currencies.length === 1 ? currencies[0] : undefined);
+  const displayCurrency =
+    activeCurrency || (currencies.length === 1 ? currencies[0] : undefined);
 
   const handleOpenAddModal = () => {
     const firstCat = categories.find((c) => c.type === 'expense')?._id || '';
@@ -185,6 +198,70 @@ const Dashboard = () => {
     }
   };
 
+  const handleOpenBudgetModal = () => {
+    setBudgetForm({
+      limit: budgetStatus ? String(budgetStatus.limit) : '',
+      currency: budgetStatus?.currency || currencyFilter || currency || 'INR',
+      alertThreshold: budgetStatus ? String(budgetStatus.alertThreshold) : '80',
+    });
+    setBudgetError('');
+    setIsBudgetModalOpen(true);
+  };
+
+  const handleCloseBudgetModal = () => {
+    setIsBudgetModalOpen(false);
+    setBudgetError('');
+  };
+
+  const handleBudgetSubmit = async (e) => {
+    e.preventDefault();
+    setBudgetError('');
+
+    const numLimit = parseFloat(budgetForm.limit);
+    const numThreshold = parseFloat(budgetForm.alertThreshold);
+    if (isNaN(numLimit) || numLimit <= 0) {
+      setBudgetError('Please enter a budget limit greater than 0.');
+      return;
+    }
+    if (isNaN(numThreshold) || numThreshold < 1 || numThreshold > 100) {
+      setBudgetError('Alert threshold must be between 1% and 100%.');
+      return;
+    }
+
+    try {
+      setBudgetSubmitting(true);
+      await upsertBudget({
+        month,
+        year,
+        limit: numLimit,
+        currency: budgetForm.currency,
+        alertThreshold: numThreshold,
+      });
+      setSuccess(`Monthly budget saved for ${MONTH_NAMES[month - 1]} ${year}.`);
+      handleCloseBudgetModal();
+      fetchSummary();
+    } catch (err) {
+      setBudgetError(err.response?.data?.message || 'Failed to save budget.');
+    } finally {
+      setBudgetSubmitting(false);
+    }
+  };
+
+  const handleDeleteBudget = async () => {
+    if (!budgetStatus?._id) return;
+    try {
+      setBudgetSubmitting(true);
+      await deleteBudget(budgetStatus._id);
+      setSuccess(`Monthly budget removed for ${MONTH_NAMES[month - 1]} ${year}.`);
+      handleCloseBudgetModal();
+      fetchSummary();
+    } catch (err) {
+      setBudgetError(err.response?.data?.message || 'Failed to remove budget.');
+    } finally {
+      setBudgetSubmitting(false);
+    }
+  };
+
   const availableCategoriesForForm = categories.filter(
     (c) => c.type === formData.type
   );
@@ -217,6 +294,12 @@ const Dashboard = () => {
     return null;
   };
 
+  const budgetBarColor = budgetStatus?.isOverspent
+    ? 'var(--danger)'
+    : budgetStatus?.isWarning
+    ? 'var(--warning)'
+    : 'var(--success)';
+
   return (
     <div>
       <div className="page-header">
@@ -228,6 +311,14 @@ const Dashboard = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <button
+            onClick={handleOpenBudgetModal}
+            className="btn btn-secondary btn-sm"
+            id="dashboard-budget-btn"
+          >
+            {budgetStatus ? 'Edit Budget' : 'Set Monthly Budget'}
+          </button>
+
           <button
             onClick={handleOpenAddModal}
             className="btn btn-primary btn-sm"
@@ -279,6 +370,30 @@ const Dashboard = () => {
       {success && (
         <div className="alert alert-success" role="alert">
           <span>✅</span> {success}
+        </div>
+      )}
+
+      {!loading && budgetStatus?.isOverspent && (
+        <div className="alert alert-error" role="alert" id="overspending-alert">
+          <span>🚨</span>
+          <div>
+            <strong>Overspending Alert:</strong> You have exceeded your{' '}
+            {MONTH_NAMES[month - 1]} {year} budget of{' '}
+            {formatAmount(budgetStatus.limit, budgetStatus.currency)} by{' '}
+            {formatAmount(budgetStatus.overAmount, budgetStatus.currency)} (
+            {budgetStatus.percentUsed}% used).
+          </div>
+        </div>
+      )}
+
+      {!loading && budgetStatus?.isWarning && (
+        <div className="alert alert-warning" role="status" id="budget-warning-alert">
+          <span>⚠️</span>
+          <div>
+            <strong>Budget Warning:</strong> You have used {budgetStatus.percentUsed}%
+            of your {MONTH_NAMES[month - 1]} {year} budget (
+            {formatAmount(budgetStatus.remaining, budgetStatus.currency)} remaining).
+          </div>
         </div>
       )}
 
@@ -373,6 +488,53 @@ const Dashboard = () => {
                   : 'Deficit / Expenses exceed income'}
               </div>
             </div>
+          </div>
+
+          <div className="card budget-card">
+            <div className="budget-header">
+              <div>
+                <h3 style={{ fontSize: '1.05rem', marginBottom: '0.15rem' }}>
+                  Monthly Budget ({MONTH_NAMES[month - 1]} {year})
+                </h3>
+                {budgetStatus ? (
+                  <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
+                    Spent {formatAmount(budgetStatus.spent, budgetStatus.currency)} of{' '}
+                    {formatAmount(budgetStatus.limit, budgetStatus.currency)} limit (
+                    {budgetStatus.percentUsed}%) &middot; Alert at{' '}
+                    {budgetStatus.alertThreshold}%
+                  </p>
+                ) : (
+                  <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
+                    No monthly budget set for {MONTH_NAMES[month - 1]} {year}.
+                  </p>
+                )}
+              </div>
+              {budgetStatus && (
+                <span
+                  style={{
+                    fontWeight: 700,
+                    fontSize: '0.9rem',
+                    color: budgetBarColor,
+                  }}
+                >
+                  {budgetStatus.isOverspent
+                    ? `Over by ${formatAmount(budgetStatus.overAmount, budgetStatus.currency)}`
+                    : `${formatAmount(budgetStatus.remaining, budgetStatus.currency)} remaining`}
+                </span>
+              )}
+            </div>
+
+            {budgetStatus && (
+              <div className="budget-progress-track">
+                <div
+                  className="budget-progress-fill"
+                  style={{
+                    width: `${Math.min(100, budgetStatus.percentUsed)}%`,
+                    backgroundColor: budgetBarColor,
+                  }}
+                ></div>
+              </div>
+            )}
           </div>
 
           <div className="dashboard-grid">
@@ -699,6 +861,128 @@ const Dashboard = () => {
                 >
                   {formSubmitting ? 'Saving...' : 'Save Transaction'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {isBudgetModalOpen && (
+        <div className="modal-backdrop" onClick={handleCloseBudgetModal}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>
+                Monthly Budget ({MONTH_NAMES[month - 1]} {year})
+              </h3>
+              <button
+                className="modal-close"
+                onClick={handleCloseBudgetModal}
+                aria-label="Close budget modal"
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleBudgetSubmit}>
+              <div className="modal-body">
+                {budgetError && (
+                  <div className="alert alert-error" role="alert">
+                    <span>⚠️</span> {budgetError}
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="budget-limit">
+                      Spending Limit
+                    </label>
+                    <input
+                      id="budget-limit"
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      className="form-input"
+                      placeholder="e.g. 50000"
+                      value={budgetForm.limit}
+                      onChange={(e) =>
+                        setBudgetForm({ ...budgetForm, limit: e.target.value })
+                      }
+                      required
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="budget-currency">
+                      Currency
+                    </label>
+                    <select
+                      id="budget-currency"
+                      className="form-select"
+                      value={budgetForm.currency}
+                      onChange={(e) =>
+                        setBudgetForm({ ...budgetForm, currency: e.target.value })
+                      }
+                    >
+                      <option value="INR">₹ INR</option>
+                      <option value="USD">$ USD</option>
+                      <option value="EUR">€ EUR</option>
+                      <option value="GBP">£ GBP</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="budget-threshold">
+                    Warning Alert Threshold (%)
+                  </label>
+                  <input
+                    id="budget-threshold"
+                    type="number"
+                    min="1"
+                    max="100"
+                    className="form-input"
+                    value={budgetForm.alertThreshold}
+                    onChange={(e) =>
+                      setBudgetForm({
+                        ...budgetForm,
+                        alertThreshold: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+                <div>
+                  {budgetStatus?._id && (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={handleDeleteBudget}
+                      disabled={budgetSubmitting}
+                    >
+                      Remove Budget
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleCloseBudgetModal}
+                    disabled={budgetSubmitting}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={budgetSubmitting}
+                  >
+                    {budgetSubmitting ? 'Saving...' : 'Save Budget'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

@@ -1,11 +1,12 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import Dashboard from '../pages/Dashboard';
 import { CurrencyProvider } from '../context/CurrencyContext';
 import * as dashApi from '../api/dashboard';
 import * as catApi from '../api/categories';
+import * as budgetApi from '../api/budgets';
 
 vi.mock('recharts', async () => {
   const original = await vi.importActual('recharts');
@@ -116,5 +117,59 @@ describe('Dashboard Page Component', () => {
     const addBtn = await screen.findByRole('button', { name: /\+ add transaction/i });
     expect(addBtn).toBeInTheDocument();
   });
-});
 
+  it('renders overspending alert when budget is exceeded', async () => {
+    vi.spyOn(dashApi, 'getDashboardSummary').mockResolvedValueOnce({
+      success: true,
+      data: {
+        ...mockSummaryData,
+        budgetStatus: {
+          _id: 'b1',
+          month: 12,
+          year: 2026,
+          limit: 1500,
+          currency: 'INR',
+          alertThreshold: 80,
+          spent: 2000,
+          remaining: -500,
+          overAmount: 500,
+          percentUsed: 133.3,
+          isWarning: false,
+          isOverspent: true,
+          status: 'exceeded',
+        },
+      },
+    });
+
+    renderDashboard();
+
+    expect(await screen.findByText(/overspending alert:/i)).toBeInTheDocument();
+    expect(screen.getByText(/over by ₹500\.00/i)).toBeInTheDocument();
+  });
+
+  it('allows setting a monthly budget via modal', async () => {
+    const upsertSpy = vi.spyOn(budgetApi, 'upsertBudget').mockResolvedValue({
+      success: true,
+      budget: { _id: 'b1', limit: 25000 },
+    });
+
+    renderDashboard();
+    const setBudgetBtn = await screen.findByRole('button', { name: /set monthly budget/i });
+    fireEvent.click(setBudgetBtn);
+
+    const limitInput = screen.getByLabelText(/spending limit/i);
+    fireEvent.change(limitInput, { target: { value: '25000' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /save budget/i }));
+
+    await waitFor(() => {
+      expect(upsertSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          limit: 25000,
+          currency: 'INR',
+          alertThreshold: 80,
+        })
+      );
+    });
+  });
+});

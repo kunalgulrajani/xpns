@@ -32,27 +32,98 @@ const parseEndDate = (raw) => {
   return d;
 };
 
+const buildTransactionFilter = (req) => {
+  const filter = { user: req.user._id };
+
+  if (req.query.type) filter.type = req.query.type;
+  if (req.query.category) filter.category = req.query.category;
+  if (req.query.startDate || req.query.endDate) {
+    filter.date = {};
+    if (req.query.startDate) filter.date.$gte = new Date(req.query.startDate);
+    if (req.query.endDate) filter.date.$lte = parseEndDate(req.query.endDate);
+    if (filter.date.$gte && filter.date.$lte && filter.date.$gte > filter.date.$lte) {
+      throw new ApiError(400, 'startDate must be before or equal to endDate');
+    }
+  }
+
+  return filter;
+};
+
+const escapeCsvField = (value) => {
+  const raw = value === null || value === undefined ? '' : String(value);
+  // Neutralize spreadsheet formula triggers on string values
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+};
+
 // GET /api/transactions
 exports.list = async (req, res, next) => {
   try {
-    const filter = { user: req.user._id };
+    const filter = buildTransactionFilter(req);
 
-    if (req.query.type) filter.type = req.query.type;
-    if (req.query.category) filter.category = req.query.category;
-    if (req.query.startDate || req.query.endDate) {
-      filter.date = {};
-      if (req.query.startDate) filter.date.$gte = new Date(req.query.startDate);
-      if (req.query.endDate) filter.date.$lte = parseEndDate(req.query.endDate);
-      if (filter.date.$gte && filter.date.$lte && filter.date.$gte > filter.date.$lte) {
-        throw new ApiError(400, 'startDate must be before or equal to endDate');
-      }
-    }
+    const page = req.query.page ? parseInt(req.query.page, 10) : 1;
+    const limit = req.query.limit ? parseInt(req.query.limit, 10) : 10;
+    const skip = (page - 1) * limit;
+
+    const [total, transactions] = await Promise.all([
+      Transaction.countDocuments(filter),
+      Transaction.find(filter)
+        .populate('category', 'name type')
+        .sort('-date')
+        .skip(skip)
+        .limit(limit),
+    ]);
+
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+
+    res.json({
+      success: true,
+      count: transactions.length,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages,
+      },
+      transactions,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// GET /api/transactions/export
+exports.exportCsv = async (req, res, next) => {
+  try {
+    const filter = buildTransactionFilter(req);
 
     const transactions = await Transaction.find(filter)
       .populate('category', 'name type')
       .sort('-date');
 
-    res.json({ success: true, count: transactions.length, transactions });
+    const header = 'Date,Type,Category,Amount,Currency,Note';
+    const rows = transactions.map((txn) => {
+      const dateStr = txn.date ? new Date(txn.date).toISOString().split('T')[0] : '';
+      const categoryName = txn.category?.name || 'Uncategorized';
+      const amountStr = Number(txn.amount).toFixed(2);
+      return [
+        escapeCsvField(dateStr),
+        escapeCsvField(txn.type),
+        escapeCsvField(categoryName),
+        amountStr,
+        escapeCsvField(txn.currency || 'INR'),
+        escapeCsvField(txn.note || ''),
+      ].join(',');
+    });
+
+    const csv = [header, ...rows].join('\r\n');
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="xpns-transactions.csv"');
+    res.status(200).send(csv);
   } catch (err) {
     next(err);
   }

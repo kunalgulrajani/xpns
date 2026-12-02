@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Transaction = require('../models/Transaction');
 const ApiError = require('../utils/ApiError');
+const { getBudgetStatusForPeriod } = require('../utils/budgetHelper');
 
 // GET /api/dashboard/summary
 exports.getSummary = async (req, res, next) => {
@@ -9,6 +10,8 @@ exports.getSummary = async (req, res, next) => {
 
     let startDate;
     let endDate;
+    let budgetMonth = null;
+    let budgetYear = null;
 
     if (req.query.startDate && req.query.endDate) {
       startDate = new Date(req.query.startDate);
@@ -18,11 +21,11 @@ exports.getSummary = async (req, res, next) => {
       }
     } else {
       const now = new Date();
-      const year = req.query.year ? parseInt(req.query.year, 10) : now.getFullYear();
-      const month = req.query.month ? parseInt(req.query.month, 10) : now.getMonth() + 1;
+      budgetYear = req.query.year ? parseInt(req.query.year, 10) : now.getFullYear();
+      budgetMonth = req.query.month ? parseInt(req.query.month, 10) : now.getMonth() + 1;
 
-      startDate = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));
-      endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+      startDate = new Date(Date.UTC(budgetYear, budgetMonth - 1, 1, 0, 0, 0, 0));
+      endDate = new Date(Date.UTC(budgetYear, budgetMonth, 0, 23, 59, 59, 999));
     }
 
     const baseMatch = {
@@ -30,7 +33,6 @@ exports.getSummary = async (req, res, next) => {
       date: { $gte: startDate, $lte: endDate },
     };
 
-    // Per-currency totals across the selected period (always computed so mixed currencies are surfaced)
     const currencyAgg = await Transaction.aggregate([
       { $match: baseMatch },
       {
@@ -139,10 +141,15 @@ exports.getSummary = async (req, res, next) => {
       ? { user: userId, currency: req.query.currency }
       : { user: userId };
 
-    const recentTransactions = await Transaction.find(recentFilter)
-      .populate('category', 'name type')
-      .sort({ date: -1 })
-      .limit(5);
+    const [recentTransactions, budgetStatus] = await Promise.all([
+      Transaction.find(recentFilter)
+        .populate('category', 'name type')
+        .sort({ date: -1 })
+        .limit(5),
+      budgetMonth && budgetYear
+        ? getBudgetStatusForPeriod(userId, budgetMonth, budgetYear)
+        : Promise.resolve(null),
+    ]);
 
     res.json({
       success: true,
@@ -160,6 +167,7 @@ exports.getSummary = async (req, res, next) => {
         balance,
         categoryExpenses,
         recentTransactions,
+        budgetStatus,
       },
     });
   } catch (err) {

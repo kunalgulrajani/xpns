@@ -7,7 +7,7 @@ require('dotenv').config({ path: path.join(__dirname, '../../.env') });
 
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017/xpns';
 
-const { User, Category, Transaction } = require('../src/models');
+const { User, Category, Transaction, Budget } = require('../src/models');
 const { DEFAULT_CATEGORIES } = require('../src/utils/initDefaults');
 
 // Demo credentials
@@ -326,6 +326,33 @@ async function seed() {
 
   await Transaction.insertMany(docs);
   console.log(`Successfully seeded ${docs.length} sample transactions.`);
+
+  await Budget.deleteMany({ user: demoUser._id });
+  const now = new Date();
+  const currentMonth = now.getMonth() + 1;
+  const currentYear = now.getFullYear();
+  const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+  const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+
+  await Budget.insertMany([
+    {
+      user: demoUser._id,
+      month: currentMonth,
+      year: currentYear,
+      limit: 50000,
+      currency: 'INR',
+      alertThreshold: 80,
+    },
+    {
+      user: demoUser._id,
+      month: prevMonth,
+      year: prevYear,
+      limit: 40000,
+      currency: 'INR',
+      alertThreshold: 80,
+    },
+  ]);
+  console.log('Seeded sample monthly budgets for demo user.');
 
   console.log('\n==========================================');
   console.log('   SEED COMPLETED SUCCESSFULLY');
