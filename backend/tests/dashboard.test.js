@@ -236,4 +236,46 @@ describe('GET /api/dashboard/summary', () => {
     expect(resUsd.body.data.totalIncome).toBe(1000);
     expect(resUsd.body.data.totalExpense).toBe(0);
   });
+
+  it('tracks budget spent only in the budget currency when mixed currencies exist', async () => {
+    const token = await registerUser('mixedbudget@test.com');
+    const foodCat = await getCategory('Food', 'expense');
+
+    await request(app)
+      .put('/api/budgets')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ month: 9, year: 2026, limit: 1000, currency: 'INR', alertThreshold: 80 });
+
+    await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        type: 'expense',
+        amount: 600,
+        currency: 'INR',
+        category: foodCat._id.toString(),
+        date: '2026-09-10T10:00:00.000Z',
+      });
+
+    await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        type: 'expense',
+        amount: 900,
+        currency: 'USD',
+        category: foodCat._id.toString(),
+        date: '2026-09-12T10:00:00.000Z',
+      });
+
+    const res = await request(app)
+      .get('/api/dashboard/summary?month=9&year=2026')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.hasMixedCurrencies).toBe(true);
+    expect(res.body.data.budgetStatus.currency).toBe('INR');
+    expect(res.body.data.budgetStatus.spent).toBe(600);
+    expect(res.body.data.budgetStatus.isOverspent).toBe(false);
+  });
 });

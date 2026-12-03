@@ -103,3 +103,33 @@ describe('GET /api/auth/me', () => {
     expect(res.status).toBe(401);
   });
 });
+
+
+describe('Boundary & Rate limiting (P01)', () => {
+  it('should reject whitespace-only name on register', async () => {
+    const res = await request(app)
+      .post('/api/auth/register')
+      .send({ name: '   ', email: 'blankname@example.com', password: 'password123' });
+    expect(res.status).toBe(400);
+  });
+
+  it('should return 429 after repeated login attempts (P01)', async () => {
+    let hitRateLimit = false;
+    let limitRes = null;
+
+    for (let i = 0; i < 25; i++) {
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'nobody@example.com', password: 'wrongpassword' });
+      if (res.status === 429) {
+        hitRateLimit = true;
+        limitRes = res;
+        break;
+      }
+    }
+
+    expect(hitRateLimit).toBe(true);
+    expect(limitRes.body.success).toBe(false);
+    expect(limitRes.body.message).toMatch(/too many attempts/i);
+  });
+});

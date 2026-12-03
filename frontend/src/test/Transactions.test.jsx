@@ -156,4 +156,35 @@ describe('Transactions Page Component', () => {
     });
     clickSpy.mockRestore();
   });
+
+  it('renders per-transaction currency symbols (P02) and catches reversed date filters', async () => {
+    vi.spyOn(txnApi, 'getTransactions').mockResolvedValue({
+      success: true,
+      transactions: [
+        ...mockTransactions,
+        {
+          _id: 'txn2',
+          type: 'income',
+          amount: 100,
+          currency: 'USD',
+          category: { _id: 'cat2', name: 'Salary' },
+          date: '2026-10-16T12:00:00.000Z',
+          note: 'USD consulting',
+        },
+      ],
+      pagination: { total: 2, page: 1, limit: 10, totalPages: 1 },
+    });
+
+    renderTransactions();
+
+    expect(await screen.findByText('-₹45.50')).toBeInTheDocument();
+    expect(screen.getByText('+$100.00')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/from date/i), { target: { value: '2026-10-20' } });
+    fireEvent.change(screen.getByLabelText(/to date/i), { target: { value: '2026-10-10' } });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /from date must be on or before to date/i
+    );
+  });
 });

@@ -172,4 +172,34 @@ describe('Dashboard Page Component', () => {
       );
     });
   });
+
+  it('renders mixed-currency breakdown banner and filters by currency (P02)', async () => {
+    const summarySpy = vi.spyOn(dashApi, 'getDashboardSummary').mockResolvedValue({
+      success: true,
+      data: {
+        ...mockSummaryData,
+        hasMixedCurrencies: true,
+        currencies: ['INR', 'USD'],
+        currencyBreakdown: [
+          { currency: 'INR', totalIncome: 5000, totalExpense: 2000, balance: 3000 },
+          { currency: 'USD', totalIncome: 1000, totalExpense: 0, balance: 1000 },
+        ],
+      },
+    });
+
+    renderDashboard();
+
+    expect(
+      await screen.findByText(/mixed currencies in period \(INR, USD\)/i)
+    ).toBeInTheDocument();
+
+    const usdBtn = screen.getByRole('button', { name: /^USD$/i });
+    fireEvent.click(usdBtn);
+
+    await waitFor(() => {
+      expect(summarySpy).toHaveBeenCalledWith(
+        expect.objectContaining({ currency: 'USD' })
+      );
+    });
+  });
 });

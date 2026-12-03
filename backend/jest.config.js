@@ -3,4 +3,5 @@ module.exports = {
   setupFilesAfterEnv: ['./tests/setup.js'],
   testMatch: ['**/tests/**/*.test.js'],
   testTimeout: 30000,
+  maxWorkers: 2,
 };
